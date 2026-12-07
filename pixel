@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY="$ROOT/.venv/bin/python"
+
+usage() {
+    cat <<USAGE
+usage: ./pixel <command>
+
+  list                    list scenes
+  <scene>                 open a scene in a live window
+  render <scene>... | all write preview.mp4 and preview.gif
+  new <name>              create <name>/<name>.py from the template
+  setup                   create .venv and install requirements
+USAGE
+}
+
+setup() {
+    [ -x "$PY" ] || python3 -m venv "$ROOT/.venv"
+    "$PY" -m pip install --quiet --disable-pip-version-check -r <(cat "$ROOT"/*/requirements.txt | sort -u)
+}
+
+scene_path() {
+    "$PY" "$ROOT/render.py" --list | awk -F '\t' -v name="$1" '$1 == name { print $2 }'
+}
+
+new_scene() {
+    local name="$1" dir="$ROOT/$1"
+    [[ "$name" =~ ^[a-z][a-z0-9-]*$ ]] || { echo "name must be lowercase letters, digits and hyphens" >&2; exit 1; }
+    [ ! -e "$dir" ] || { echo "$name already exists" >&2; exit 1; }
+    local title
+    title="$(echo "$name" | tr '-' ' ' | awk '{ for (i = 1; i <= NF; i++) $i = toupper(substr($i, 1, 1)) substr($i, 2) } 1')"
+    mkdir "$dir"
+    sed -e "s/TITLE/$title/" -e "s/NAME/$name/" "$ROOT/engine/template.py" > "$dir/${name//-/_}.py"
+    printf 'numpy>=1.24\npygame-ce>=2.5\n' > "$dir/requirements.txt"
+    echo "created $dir/${name//-/_}.py; run: ./pixel $name"
+}
+
+[ $# -gt 0 ] || { usage; exit 1; }
+[ "$1" = setup ] || [ -x "$PY" ] || setup
+
+case "$1" in
+    setup) setup ;;
+    list) "$PY" "$ROOT/render.py" --list | cut -f 1 ;;
+    render) shift; exec "$PY" "$ROOT/render.py" "$@" ;;
+    new) [ $# -eq 2 ] || { usage; exit 1; }; new_scene "$2" ;;
+    -h|--help|help) usage ;;
+    *)
+        script="$(scene_path "$1")"
+        [ -n "$script" ] || { echo "unknown scene: $1 (see ./pixel list)" >&2; exit 1; }
+        exec "$PY" "$script"
+        ;;
+esac
